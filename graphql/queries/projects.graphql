@@ -166,7 +166,7 @@ query GetProject(
     }
     issues(first: $issuesFirst) @skip(if: $skipIssues) {
       nodes {
-        ...CompleteIssueFields
+        ...IssueListFields
       }
     }
   }

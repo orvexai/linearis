@@ -7,11 +7,26 @@
 # fragments to ensure consistent data structures.
 # ------------------------------------------------------------
 
-# Complete issue fragment with all relationships
+# Complete issue fragment with all relationships — SINGLE-READ ONLY.
 #
 # Combines all issue fragments into a comprehensive field selection.
 # This is used when full issue details are needed including all
 # relationships (state, assignee, team, project, labels, comments).
+#
+# Fanned out ×1 by single-issue reads only (GetIssueById*, *WithComments,
+# *WithReactions, *WithAttachments). List/embed paths use the slim
+# `IssueListFields` below so the per-issue nested cost never multiplies ×limit.
+#
+# relations/inverseRelations are capped at 250 (not 50): the consumers derive
+# the blocked-by / blocks gate graph from `inverseRelations.nodes[]|type=="blocks"`
+# and `relations.nodes[]|type=="blocks"` on this single-read output
+# (linear-sync.sh:416-417). The cap is on the RAW mixed-type connection *before*
+# the type=="blocks" filter, so it must clear the real max (ENG-1572 = 45 blockedBy)
+# PLUS non-blocks noise with comfortable margin. 250 matches the sibling
+# direct-GraphQL projection (linear-sync.sh:698) and is >5× the current max — a
+# gate's blockedBy set can no longer silently truncate at the page cap.
+# Single-read complexity stays ×1: 250×4 + 250×4 + labels 40 + children 60 +
+# ~28 scalars ≈ 2,200 ≪ 10,000.
 fragment CompleteIssueFields on Issue {
   id
   identifier
@@ -68,7 +83,7 @@ fragment CompleteIssueFields on Issue {
       title
     }
   }
-  relations(first: 50) {
+  relations(first: 250) {
     nodes {
       id
       type
@@ -78,7 +93,7 @@ fragment CompleteIssueFields on Issue {
       }
     }
   }
-  inverseRelations(first: 50) {
+  inverseRelations(first: 250) {
     nodes {
       id
       type
@@ -87,6 +102,72 @@ fragment CompleteIssueFields on Issue {
         identifier
       }
     }
+  }
+}
+
+# Slim issue fragment — LIST / EMBED paths ONLY.
+#
+# Used everywhere an issue selection fans out ×N: GetIssues, FilteredSearchIssues,
+# GetProject.issues, GetProjectMilestoneById.issues. It DROPS the three heavy
+# nested connections (`children`, `relations`, `inverseRelations`) because no
+# list/embed consumer reads them off list output — linear-sync.sh's list path
+# (_process_issues) parses only identifier/title/state.name/projectMilestone.id/
+# cycle.number/description, and the blocked-by graph is populated from the
+# single-issue `issues read` path (CompleteIssueFields, above), never from list rows.
+#
+# Per-issue nested cost: labels 20×2 = 40 + ~28 scalar/single-object fields ≈ 68.
+# At the consumer page size `--limit 100` (linear-sync.sh:194) that is
+# 100 × 68 = 6,800 < 10,000 (Linear's per-query complexity cap). The old shared
+# CompleteIssueFields cost ~528/issue → 100×528 = 52,800, which tripped the cap
+# (ENG-1240). Headroom: the list stays under the cap up to ~147 issues/page.
+fragment IssueListFields on Issue {
+  id
+  identifier
+  title
+  description
+  branchName
+  priority
+  estimate
+  dueDate
+  createdAt
+  updatedAt
+  state {
+    id
+    name
+  }
+  assignee {
+    id
+    name
+  }
+  team {
+    id
+    key
+    name
+  }
+  project {
+    id
+    name
+  }
+  labels(first: 20) {
+    nodes {
+      id
+      name
+    }
+  }
+  cycle {
+    id
+    name
+    number
+  }
+  projectMilestone {
+    id
+    name
+    targetDate
+  }
+  parent {
+    id
+    identifier
+    title
   }
 }
 
@@ -144,11 +225,13 @@ fragment CompleteIssueWithReactionsFields on Issue {
   }
 }
 
-# Complete issue search fragment with all relationships
+# Slim issue-search fragment — LIST path (searchIssues) ONLY.
 #
-# Combines all issue fragments into a comprehensive field selection.
-# This is used when full issue details are needed including all
-# relationships (state, assignee, team, project, labels, comments).
+# The IssueSearchResult twin of `IssueListFields`: `searchIssues` fans this out
+# ×first, so it drops `children`/`relations`/`inverseRelations` for the same
+# reason (no search consumer reads them off list output; ~68/issue keeps even the
+# default first:50 = 3,400 and first:100 = 6,800 under the 10,000 cap, where the
+# old ~528/issue put the default at 26,400 — over the cap).
 fragment CompleteIssueSearchFields on IssueSearchResult {
   id
   identifier
@@ -198,33 +281,6 @@ fragment CompleteIssueSearchFields on IssueSearchResult {
     identifier
     title
   }
-  children(first: 20) {
-    nodes {
-      id
-      identifier
-      title
-    }
-  }
-  relations(first: 50) {
-    nodes {
-      id
-      type
-      relatedIssue {
-        id
-        identifier
-      }
-    }
-  }
-  inverseRelations(first: 50) {
-    nodes {
-      id
-      type
-      issue {
-        id
-        identifier
-      }
-    }
-  }
 }
 
 # Get issues list with all relationships in single query
@@ -240,7 +296,7 @@ query GetIssues($first: Int!, $after: String, $orderBy: PaginationOrderBy) {
     filter: { state: { type: { neq: "completed" } } }
   ) {
     nodes {
-      ...CompleteIssueFields
+      ...IssueListFields
     }
     pageInfo {
       hasNextPage
@@ -368,7 +424,7 @@ query FilteredSearchIssues(
     includeArchived: false
   ) {
     nodes {
-      ...CompleteIssueFields
+      ...IssueListFields
     }
     pageInfo {
       hasNextPage
