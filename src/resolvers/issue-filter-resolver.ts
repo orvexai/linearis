@@ -6,7 +6,10 @@ import {
   parseIssueIdentifier,
   type UUID,
 } from "../common/identifier.js";
-import { BatchResolveForSearchDocument } from "../gql/graphql.js";
+import {
+  BatchResolveForSearchDocument,
+  type BatchResolveForSearchQuery,
+} from "../gql/graphql.js";
 import {
   buildLabelFilter,
   mapCycle,
@@ -28,6 +31,22 @@ export interface SearchFilterResolutionInput {
   cycle?: string;
   parent?: string;
 }
+
+/**
+ * Empty response used when no filter value needs a name→UUID lookup, so the
+ * batch request can be skipped. Every mapper branch that reads these nodes is
+ * only reached for a non-UUID input, which by construction cannot occur here.
+ */
+const EMPTY_BATCH_RESPONSE: BatchResolveForSearchQuery = {
+  teams: { nodes: [] },
+  assignees: { nodes: [] },
+  creators: { nodes: [] },
+  projects: { nodes: [] },
+  labels: { nodes: [] },
+  statuses: { nodes: [] },
+  cycles: { nodes: [] },
+  parentIssues: { nodes: [] },
+};
 
 export interface SearchFilterResolution {
   teamId?: UUID;
@@ -74,20 +93,39 @@ export async function resolveSearchFilterIds(
       ? parseIssueIdentifier(input.parent)
       : null;
 
-  const response = await gqlClient.request(BatchResolveForSearchDocument, {
-    teamKey: team && !teamIsUuid ? team : null,
-    teamName: team && !teamIsUuid ? team : null,
-    teamId: team && teamIsUuid ? team : null,
-    assigneeQuery,
-    creatorQuery,
-    projectName,
-    projectId: projectIdVar,
-    labelFilter: buildLabelFilter(labelNames),
-    cycleName,
-    parentTeamKey: parent?.teamKey ?? null,
-    parentIssueNumber: parent?.issueNumber ?? null,
-    milestoneName: null,
-  });
+  // Every resolution branch below short-circuits a UUID input via
+  // isUuid(...) → asUuid(...) without ever reading the response. So when no
+  // input carries a human-readable name (all UUIDs or absent), the batch
+  // request would be pure waste — its response is discarded. Gate it: fire the
+  // request only when something genuinely needs a name→UUID lookup, and
+  // otherwise feed the mappers an empty-nodes stub so the UUID paths return the
+  // identical result with one fewer request. See fix design notes.
+  const needsResolution =
+    (team !== undefined && !teamIsUuid) ||
+    assigneeQuery !== null ||
+    creatorQuery !== null ||
+    projectName !== null ||
+    cycleName !== null ||
+    parent !== null ||
+    labelNames.length > 0 ||
+    (input.statusNames?.some((name) => !isUuid(name)) ?? false);
+
+  const response: BatchResolveForSearchQuery = needsResolution
+    ? await gqlClient.request(BatchResolveForSearchDocument, {
+        teamKey: team && !teamIsUuid ? team : null,
+        teamName: team && !teamIsUuid ? team : null,
+        teamId: team && teamIsUuid ? team : null,
+        assigneeQuery,
+        creatorQuery,
+        projectName,
+        projectId: projectIdVar,
+        labelFilter: buildLabelFilter(labelNames),
+        cycleName,
+        parentTeamKey: parent?.teamKey ?? null,
+        parentIssueNumber: parent?.issueNumber ?? null,
+        milestoneName: null,
+      })
+    : EMPTY_BATCH_RESPONSE;
 
   const resolved: SearchFilterResolution = {};
 

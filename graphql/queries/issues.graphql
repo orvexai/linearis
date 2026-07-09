@@ -40,7 +40,7 @@ fragment CompleteIssueFields on Issue {
     id
     name
   }
-  labels {
+  labels(first: 20) {
     nodes {
       id
       name
@@ -61,14 +61,14 @@ fragment CompleteIssueFields on Issue {
     identifier
     title
   }
-  children {
+  children(first: 20) {
     nodes {
       id
       identifier
       title
     }
   }
-  relations {
+  relations(first: 50) {
     nodes {
       id
       type
@@ -78,7 +78,7 @@ fragment CompleteIssueFields on Issue {
       }
     }
   }
-  inverseRelations {
+  inverseRelations(first: 50) {
     nodes {
       id
       type
@@ -177,7 +177,7 @@ fragment CompleteIssueSearchFields on IssueSearchResult {
     id
     name
   }
-  labels {
+  labels(first: 20) {
     nodes {
       id
       name
@@ -198,14 +198,14 @@ fragment CompleteIssueSearchFields on IssueSearchResult {
     identifier
     title
   }
-  children {
+  children(first: 20) {
     nodes {
       id
       identifier
       title
     }
   }
-  relations {
+  relations(first: 50) {
     nodes {
       id
       type
@@ -215,7 +215,7 @@ fragment CompleteIssueSearchFields on IssueSearchResult {
       }
     }
   }
-  inverseRelations {
+  inverseRelations(first: 50) {
     nodes {
       id
       type

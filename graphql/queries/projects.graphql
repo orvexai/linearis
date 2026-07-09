@@ -34,14 +34,14 @@ fragment ProjectListFields on Project {
     id
     name
   }
-  teams {
+  teams(first: 25) {
     nodes {
       id
       key
       name
     }
   }
-  labels {
+  labels(first: 25) {
     nodes {
       id
       name
@@ -69,13 +69,13 @@ fragment ProjectDetailFields on Project {
     id
     name
   }
-  members {
+  members(first: 50) {
     nodes {
       id
       name
     }
   }
-  initiatives {
+  initiatives(first: 25) {
     nodes {
       id
       name
@@ -85,7 +85,7 @@ fragment ProjectDetailFields on Project {
 
 fragment ProjectDetailWithDefaultConnectionsFields on Project {
   ...ProjectDetailFields
-  projectMilestones {
+  projectMilestones(first: 50) {
     nodes {
       id
       name
