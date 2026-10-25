@@ -48,7 +48,7 @@ query GetProjectMilestoneById($id: String!, $issuesFirst: Int) {
     }
     issues(first: $issuesFirst) {
       nodes {
-        ...CompleteIssueFields
+        ...IssueListFields
       }
     }
   }

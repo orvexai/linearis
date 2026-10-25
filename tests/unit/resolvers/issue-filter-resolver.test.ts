@@ -177,16 +177,57 @@ describe("resolveSearchFilterIds", () => {
     ).rejects.toThrow('Team "Nope" not found');
   });
 
-  it("passes UUID inputs through without matching against the response", async () => {
+  it("passes UUID inputs through and skips the batch request entirely", async () => {
     const { client, request } = mockGql({});
 
     const result = await resolveSearchFilterIds(client, {
       assignee: "550e8400-e29b-41d4-a716-446655440000",
     });
 
-    expect(request).toHaveBeenCalledTimes(1);
+    // Nothing needs name→UUID resolution, so no BatchResolveForSearch request
+    // is fired — the response would be discarded anyway.
+    expect(request).not.toHaveBeenCalled();
     expect(result).toEqual({
       assigneeId: "550e8400-e29b-41d4-a716-446655440000",
+    });
+  });
+
+  it("skips the batch request when every resolvable filter is a UUID", async () => {
+    const { client, request } = mockGql({});
+
+    const result = await resolveSearchFilterIds(client, {
+      team: "11111111-1111-4111-8111-111111111111",
+      project: "22222222-2222-4222-8222-222222222222",
+      assignee: "33333333-3333-4333-8333-333333333333",
+      labelNames: ["44444444-4444-4444-8444-444444444444"],
+      statusNames: ["55555555-5555-4555-8555-555555555555"],
+    });
+
+    expect(request).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      teamId: "11111111-1111-4111-8111-111111111111",
+      projectId: "22222222-2222-4222-8222-222222222222",
+      assigneeId: "33333333-3333-4333-8333-333333333333",
+      labelIds: ["44444444-4444-4444-8444-444444444444"],
+      stateIds: ["55555555-5555-4555-8555-555555555555"],
+    });
+  });
+
+  it("still fires one batch request when any filter needs name resolution", async () => {
+    const { client, request } = mockGql({
+      teams: [{ id: "team-uuid", key: "ENG", name: "Engineering" }],
+    });
+
+    const result = await resolveSearchFilterIds(client, {
+      // team by KEY needs resolution; project is a UUID and does not.
+      team: "ENG",
+      project: "22222222-2222-4222-8222-222222222222",
+    });
+
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({
+      teamId: "team-uuid",
+      projectId: "22222222-2222-4222-8222-222222222222",
     });
   });
 });
