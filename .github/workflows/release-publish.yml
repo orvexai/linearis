@@ -2,9 +2,8 @@ name: Publish Release
 
 on:
   push:
-    branches:
-      - next
-      - main
+    tags:
+    - '**'
   workflow_dispatch:
 
 permissions:
@@ -21,98 +20,99 @@ jobs:
     runs-on: ubuntu-latest
     environment: npm-publish
     steps:
-      - name: Guard workflow_dispatch caller permissions
-        if: ${{ github.event_name == 'workflow_dispatch' }}
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: |
-            const { owner, repo } = context.repo;
-            const username = context.actor;
-            const result = await github.rest.repos.getCollaboratorPermissionLevel({
-              owner,
-              repo,
-              username,
-            });
+    - name: Guard workflow_dispatch caller permissions
+      if: ${{ github.event_name == 'workflow_dispatch' }}
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3   # v9.0.0
+      with:
+        script: |
+          const { owner, repo } = context.repo;
+          const username = context.actor;
+          const result = await github.rest.repos.getCollaboratorPermissionLevel({
+            owner,
+            repo,
+            username,
+          });
 
-            const role = result.data.role_name ?? result.data.permission;
-            const allowed = new Set(["maintain", "admin"]);
+          const role = result.data.role_name ?? result.data.permission;
+          const allowed = new Set(["maintain", "admin"]);
 
-            if (!allowed.has(role)) {
-              core.setFailed(
-                `User ${username} has role '${role}'. Only maintain/admin may invoke workflow_dispatch releases.`,
-              );
-              return;
-            }
+          if (!allowed.has(role)) {
+            core.setFailed(
+              `User ${username} has role '${role}'. Only maintain/admin may invoke workflow_dispatch releases.`,
+            );
+            return;
+          }
 
-            core.info(`workflow_dispatch authorized for ${username} (${role})`);
+          core.info(`workflow_dispatch authorized for ${username} (${role})`);
 
-      - name: Resolve and validate target branch
-        id: target
-        shell: bash
-        run: |
-          branch="${{ github.ref_name }}"
+    - name: Resolve and validate target branch
+      id: target
+      shell: bash
+      run: |
+        branch="${{ github.ref_name }}"
 
-          case "$branch" in
-            main|next) ;;
-            *)
-              echo "Unsupported release branch: $branch"
-              echo "Allowed branches: main, next"
-              exit 1
-              ;;
-          esac
+        case "$branch" in
+          main|next) ;;
+          *)
+            echo "Unsupported release branch: $branch"
+            echo "Allowed branches: main, next"
+            exit 1
+            ;;
+        esac
 
-          echo "branch=$branch" >> "$GITHUB_OUTPUT"
-          echo "Releasing from branch: $branch"
+        echo "branch=$branch" >> "$GITHUB_OUTPUT"
+        echo "Releasing from branch: $branch"
 
-      - name: Checkout code
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          fetch-depth: 0
-          ref: ${{ steps.target.outputs.branch }}
-          persist-credentials: false
+    - name: Checkout code
+      uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0   # v7.0.0
+      with:
+        fetch-depth: 0
+        ref: ${{ steps.target.outputs.branch }}
+        persist-credentials: false
 
-      - name: Create linearis-bot app token
-        id: app-token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ secrets.RELEASE_APP_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+    - name: Create linearis-bot app token
+      id: app-token
+      uses: 
+        actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1       # v3.2.0
+      with:
+        app-id: ${{ secrets.RELEASE_APP_ID }}
+        private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 
-      - name: Resolve linearis-bot app bot identity
-        id: app-bot
-        shell: bash
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-        run: |
-          set -euo pipefail
-          slug='${{ steps.app-token.outputs.app-slug }}'
-          id="$(gh api "/users/${slug}[bot]" --jq .id)"
-          echo "name=${slug}[bot]" >> "$GITHUB_OUTPUT"
-          echo "email=${id}+${slug}[bot]@users.noreply.github.com" >> "$GITHUB_OUTPUT"
+    - name: Resolve linearis-bot app bot identity
+      id: app-bot
+      shell: bash
+      env:
+        GH_TOKEN: ${{ steps.app-token.outputs.token }}
+      run: |
+        set -euo pipefail
+        slug='${{ steps.app-token.outputs.app-slug }}'
+        id="$(gh api "/users/${slug}[bot]" --jq .id)"
+        echo "name=${slug}[bot]" >> "$GITHUB_OUTPUT"
+        echo "email=${id}+${slug}[bot]@users.noreply.github.com" >> "$GITHUB_OUTPUT"
 
-      - name: Configure git identity (linearis-bot app)
-        shell: bash
-        run: |
-          set -euo pipefail
-          git config user.name "${{ steps.app-bot.outputs.name }}"
-          git config user.email "${{ steps.app-bot.outputs.email }}"
+    - name: Configure git identity (linearis-bot app)
+      shell: bash
+      run: |
+        set -euo pipefail
+        git config user.name "${{ steps.app-bot.outputs.name }}"
+        git config user.email "${{ steps.app-bot.outputs.email }}"
 
       # No registry-url: it writes _authToken into .npmrc, shadowing OIDC.
-      - name: Setup, install and build
-        uses: ./.github/actions/setup
+    - name: Setup, install and build
+      uses: ./.github/actions/setup
 
       # OIDC trusted publishing needs npm >= 11.5.1; .nvmrc pins only Node major.
-      - name: Ensure npm supports trusted publishing
-        shell: bash
-        run: |
-          npm install -g npm@^11.5.1
-          npm --version
+    - name: Ensure npm supports trusted publishing
+      shell: bash
+      run: |
+        npm install -g npm@^11.5.1
+        npm --version
 
       # Publishes via OIDC (no NODE_AUTH_TOKEN); GH_TOKEN is only for the release + push.
-      - name: Run semantic-release
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
-          GITHUB_REF: refs/heads/${{ steps.target.outputs.branch }}
-          GITHUB_REF_NAME: ${{ steps.target.outputs.branch }}
-        run: npm run release:run
+    - name: Run semantic-release
+      env:
+        GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+        GITHUB_REF: refs/heads/${{ steps.target.outputs.branch }}
+        GITHUB_REF_NAME: ${{ steps.target.outputs.branch }}
+      run: npm run release:run
